@@ -56,6 +56,10 @@ This is deliberately not "the whole model on an FPGA." The compute arithmetic se
   - [3.3 Latency budget](#33-latency-budget)
 - [4 Verification](#4-verification-five-level-bit-exact-parity)
 - [5 Reference hardware](#5-reference-hardware)
+  - [5.1 Bill of materials](#51-bill-of-materials)
+  - [5.2 What this budget actually buys](#52-what-this-budget-actually-buys)
+  - [5.3 Why a gripper and not a dexterous hand](#53-why-a-gripper-and-not-a-dexterous-hand)
+  - [5.4 Iteration path](#54-iteration-path)
 - [6 Accelerator implementation path](#6-accelerator-implementation-path)
 - [7 Roadmap](#7-roadmap)
 - [8 Repository layout](#8-repository-layout)
@@ -153,20 +157,68 @@ L3–L5 being bit-identical is the only hard evidence behind the sentence "we ac
 
 ## 5 Reference hardware
 
-Recommended build, roughly **$2,700** (excludes the training workstation). Full 39-line bill of materials in the [BOM spreadsheet](docs/YuanEdge-BOM.xlsx) (Chinese).
+**Finalised bill: option B, ¥19,620** (excludes the training workstation). This is the smallest complete set that lets the chain be *built, measured, and iterated on* — not a stripped-to-the-bone minimum. Full 39-line bill of materials in the [BOM spreadsheet](docs/YuanEdge-BOM.xlsx) (Chinese).
 
-| Category | Selection | Price |
+### 5.1 Bill of materials
+
+| Purpose | Item | Model / spec | Price |
+|---|---|---|---|
+| **Compute & sensing** | FPGA board | AMD Kria KV260 (ZU5EV, 4 GB DDR4) | ¥2,300 |
+| | Host GPU | Jetson Orin Nano Super 8GB | ¥2,500 |
+| | Storage & cooling | microSD ×2 + NVMe 256GB + fan/enclosure | ¥350 |
+| | Main camera | Arducam IMX296 **global shutter** MIPI | ¥500 |
+| | Lens | M12 6mm + adapter ring | ¥80 |
+| | Baseline camera | OAK-D Lite (control group) | ¥800 |
+| **Subtotal** | | | **¥6,530** |
+| **Actuators** | Single-axis study motor | DM4310 (MIT mode, CAN) | ¥650 |
+| | CAN interface | USB-CAN / CAN-FD analyzer | ¥150 |
+| | Motor supply | 24V/10A switching PSU | ¥220 |
+| | Force-controlled gripper | Structure + screw/rail + CNC fingers | ¥900 |
+| | Gripper drive | Micro BLDC + FOC driver | ¥400 |
+| | Interchangeable tips | Silicone / TPU / rigid ×6 | ¥200 |
+| | Arm | LeRobot SO-101, single arm | ¥1,600 |
+| **Subtotal** | | | **¥4,120** |
+| **Measurement** | Oscilloscope | 100 MHz, 2-channel | ¥1,400 |
+| | Logic analyzer | Kingst LA1010 | ¥200 |
+| | Current probe | Wide-range Hall | ¥600 |
+| **Subtotal** | | | **¥2,200** |
+| **Bench & fixtures** | Frame | 4040 aluminium extrusion + brackets | ¥550 |
+| | Rails & screw | MGN12H ×2 + SFU1204 | ¥540 |
+| | Linear axis drive | 57 closed-loop stepper + driver | ¥420 |
+| | Position encoders | AS5047P ×2 | ¥180 |
+| | **6-axis F/T sensor** | Entry-level domestic (XJC / Kunwei / Blandot) | ¥2,200 |
+| | F/T acquisition | AD7606 8-channel simultaneous sampling | ¥260 |
+| | CNC machining | Aluminium mount plates / finger fixtures | ¥550 |
+| | Quick-change coupling | Arm-gripper quick changer | ¥300 |
+| | Camera mount | Gantry + gimbal + quick release | ¥350 |
+| | Calibration targets | Checkerboard / ArUco / sphere | ¥120 |
+| | Grasp object set | YCB simplified, 3D printed, 20 pcs | ¥300 |
+| | 3D printing | PLA+ / TPU, 2 kg each | ¥400 |
+| | Fingertip touch | FSR membrane ×10 | ¥200 |
+| **Subtotal** | | | **¥6,370** |
+| **Misc** | Cabling & connectors | Terminals / jumpers / fuses | ¥400 |
+| **Subtotal** | | | **¥400** |
+| **Total** | | | **¥19,620** |
+
+### 5.2 What this budget actually buys
+
+| Capability | Provided by | Acceptance metric it serves |
 |---|---|---|
-| FPGA | AMD Kria KV260 (ZU5EV, 4 GB DDR4) | ¥2,300 (~$320) |
-| GPU | Jetson Orin Nano Super 8GB | ¥2,500 (~$350) |
-| Camera | Arducam IMX296 **global shutter** MIPI | ¥500 |
-| Baseline camera | OAK-D Lite (control group) | ¥800 |
-| Actuator | DM4310 single-axis study → custom force-controlled parallel gripper | ¥650 → ¥1,500 |
-| Test bench | Aluminium frame + rail/screw + encoders + **6-axis F/T sensor** | ¥3,900 |
-| Instruments | 100 MHz scope + logic analyzer + current probe | ¥2,200 |
-| Arm | LeRobot SO-101, single arm | ¥1,600 |
+| **System build-out** | KV260 + Orin + global-shutter camera + DM4310 + bench | The chain runs on real hardware, not in simulation |
+| **Technical verification** | **Scope + logic analyzer + current probe + 6-axis F/T + encoders** | E2E ≈ 1.1 ms, jitter < 5 µs, 1 kHz torque loop with zero drops — all **measured**, not inferred |
+| **Continuous iteration** | Interchangeable tips + quick changer + calibration targets + object set + open-source IO board | Swapping friction models, grippers or tasks still leaves comparable baselines, so metrics never lose their meaning |
 
-**Why a gripper and not a dexterous hand.** Sixteen servos hanging off one half-duplex bus take 2–3 ms to read back in full, and that number varies with load — every microsecond you save in the FPGA gets handed back on the bus, and jitter degrades from "a few clock cycles" to "several milliseconds, non-constant." A gripper has 1–2 DOF, its current loop supports direct impedance control, and force plus position both timestamp cleanly. The dexterous hand is deferred past M5.
+**The scope and the bench are not optional.** Without a 100 MHz oscilloscope you cannot put "camera exposure trigger rising edge" and "motor phase current starts changing" on the same screen to measure that physical end-to-end latency — and it is the one number in this project that cannot be self-certified in software. Without the 6-axis F/T sensor and current probe, "response latency" can only be inferred indirectly from the drive's own readings, and the case weakens by a third. The bench is the same story: frame stiffness, rail backlash, camera-mount repeatability — if any of them is loose, it contaminates the latency measurement and invalidates every number above it.
+
+Put another way, **a couple of thousand yuan out of the ¥19,620 exists purely to prove we are not lying.** Cut it, and whatever the remaining money builds can only be taken on our word.
+
+### 5.3 Why a gripper and not a dexterous hand
+
+Sixteen servos hanging off one half-duplex bus take 2–3 ms to read back in full, and that number varies with load — every microsecond you save in the FPGA gets handed back on the bus, and jitter degrades from "a few clock cycles" to "several milliseconds, non-constant." A gripper has 1–2 DOF, its current loop supports direct impedance control, and force plus position both timestamp cleanly. The dexterous hand is deferred past M5.
+
+### 5.4 Iteration path
+
+This hardware is not a one-off purchase; it unlocks step by step along the milestones. M0–M2 needs only compute/sensing, the bench and the instruments to bring up the accelerator and the single-axis loop. M3 adds the force-controlled gripper. M4 adds the SO-101 for real grasping tasks. EtherCAT master, a second camera and the dexterous hand come after M5. Every device added at a stage maps to one explicit acceptance metric, and no stage is entered until the previous metric is met — so even if work stops midway, every yuan spent has a traceable output attached to it.
 
 ## 6 Accelerator implementation path
 
