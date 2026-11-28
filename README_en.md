@@ -12,10 +12,10 @@
   <img src="https://img.shields.io/badge/GPU-JETSON%20ORIN%20NANO-612B9B?style=flat-square&labelColor=B48B2E" alt="GPU Jetson Orin Nano">
   <img src="https://img.shields.io/badge/CAMERA-MIPI%20CSI--2%20GS-612B9B?style=flat-square&labelColor=B48B2E" alt="CAMERA MIPI CSI-2 Global Shutter">
   <img src="https://img.shields.io/badge/BUS-CAN--FD%20%7C%20ETHERCAT-612B9B?style=flat-square&labelColor=B48B2E" alt="BUS CAN-FD | EtherCAT">
-  <img src="https://img.shields.io/badge/LOOP-1%20kHz%20HARD%20RT-612B9B?style=flat-square&labelColor=B48B2E" alt="LOOP 1kHz HARD RT">
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/LOOP-1%20kHz%20HARD%20RT-612B9B?style=flat-square&labelColor=B48B2E" alt="LOOP 1kHz HARD RT">
   <img src="https://img.shields.io/badge/LATENCY-~1.1%20ms-612B9B?style=flat-square&labelColor=B48B2E" alt="LATENCY ~1.1 ms">
   <img src="https://img.shields.io/badge/JITTER-%3C5%20%C2%B5s-612B9B?style=flat-square&labelColor=B48B2E" alt="JITTER <5 us">
   <img src="https://img.shields.io/badge/PARITY-BIT--EXACT%20L1--L5-612B9B?style=flat-square&labelColor=B48B2E" alt="PARITY BIT-EXACT L1-L5">
@@ -38,6 +38,8 @@ The project is after more than an accelerator card. We want to use a **CPU + GPU
 
 Further out, a heterogeneous chain verified this way is itself a **technical prototype and system foundation**. When the ASIC window genuinely opens, the datapaths, timing contracts, verification methodology and error budgets that need to be frozen will already have been exercised here once: which operators are worth hardening, how much on-chip storage to provision, how to choose fixed-point widths, how to hold determinism at the RTL level. Those answers can only grow out of measurements on a real system, never out of an architecture diagram.
 
+So this is a **complete engineering project**, not an accelerator-card prototype. It spans hardware design (an open-source IO board), FPGA accelerators and RTL, quantized training and export, board-side drivers, a deterministic runtime, ROS 2 integration, and a measurement-and-acceptance suite that stands as a layer of its own — from part selection all the way to measured sub-microsecond jitter.
+
 The bottleneck in today's embodied AI stacks is not that models are too small. It is that **nobody can state how long a perception-to-torque cycle actually takes, or how much it varies**. When a policy network queues behind the Linux user space, DDS discovery, DRAM contention and garbage collection, any claim of "real-time" is only statistically true. YuanEdge lifts that chain out of the software stack, puts it in synthesizable hardware where it can be counted cycle by cycle, and then measures the latency and jitter of every stage and publishes the numbers.
 
 This is deliberately not "the whole model on an FPGA." The compute arithmetic settles that question: ZU5EV peaks at roughly 1.5 TOPS INT8, Jetson Orin Nano Super reaches 67 TOPS — a fifty- to hundred-fold gap, and putting the full model on the FPGA would only prove that FPGAs are unsuitable. What the FPGA genuinely owns is deterministic latency, nanosecond hardware timestamps, and **verifiability** — every intermediate tensor can be dumped and compared bit for bit against PyTorch. That is why YuanEdge verifies in five progressive levels: PyTorch fp32 → Brevitas quantized → HLS C simulation → RTL co-simulation → hardware, with the last three levels required to be bit-identical, all enforced in CI.
@@ -55,11 +57,12 @@ This is deliberately not "the whole model on an FPGA." The compute arithmetic se
   - [3.2 Four hard constraints](#32-four-hard-constraints)
   - [3.3 Latency budget](#33-latency-budget)
 - [4 Verification](#4-verification-five-level-bit-exact-parity)
-- [5 Reference hardware](#5-reference-hardware)
-  - [5.1 Bill of materials](#51-bill-of-materials)
+- [5 Hardware bill](#5-hardware-bill)
+  - [5.1 Required items overview](#51-required-items-overview)
   - [5.2 What this budget actually buys](#52-what-this-budget-actually-buys)
-  - [5.3 Why a gripper and not a dexterous hand](#53-why-a-gripper-and-not-a-dexterous-hand)
-  - [5.4 Iteration path](#54-iteration-path)
+  - [5.3 The F/T sensor cannot measure latency](#53-the-ft-sensor-cannot-measure-latency)
+  - [5.4 Why a gripper and not a dexterous hand](#54-why-a-gripper-and-not-a-dexterous-hand)
+  - [5.5 Iteration path](#55-iteration-path)
 - [6 Accelerator implementation path](#6-accelerator-implementation-path)
 - [7 Roadmap](#7-roadmap)
 - [8 Repository layout](#8-repository-layout)
@@ -155,70 +158,62 @@ Baseline for comparison: ROS 2 + ACT end-to-end on Jetson typically measures 40�
 L3–L5 being bit-identical is the only hard evidence behind the sentence "we actually verified the hardware implementation."
 `bench/` also maintains an error budget: how much of the total error comes from quantization, accumulator truncation, and activation approximation respectively.
 
-## 5 Reference hardware
+## 5 Hardware bill
 
-**Finalised bill: option B, ¥19,620** (excludes the training workstation). This is the smallest complete set that lets the chain be *built, measured, and iterated on* — not a stripped-to-the-bone minimum. Full 39-line bill of materials in the [BOM spreadsheet](docs/YuanEdge-BOM.xlsx) (Chinese).
+The full list lives in **[docs/BOM.md](docs/BOM.md)** (Chinese), split into **required** and **optional**, with model, unit price and milestone for every line.
 
-### 5.1 Bill of materials
+| Group | Items | Amount | Note |
+|---|---:|---:|---|
+| **Required** | 30 | **¥18,855** | Miss any one item and either the chain will not run, or it runs but yields no number an outsider can check |
+| **Optional** | 6 | **¥5,600** | Drop all of them and the main path still holds |
+| **Total** | 36 | **¥24,455** | |
 
-| Purpose | Item | Model / spec | Price |
-|---|---|---|---|
-| **Compute & sensing** | FPGA board | AMD Kria KV260 (ZU5EV, 4 GB DDR4) | ¥2,300 |
-| | Host GPU | Jetson Orin Nano Super 8GB | ¥2,500 |
-| | Storage & cooling | microSD ×2 + NVMe 256GB + fan/enclosure | ¥350 |
-| | Main camera | Arducam IMX296 **global shutter** MIPI | ¥500 |
-| | Lens | M12 6mm + adapter ring | ¥80 |
-| | Baseline camera | OAK-D Lite (control group) | ¥800 |
-| **Subtotal** | | | **¥6,530** |
-| **Actuators** | Single-axis study motor | DM4310 (MIT mode, CAN) | ¥650 |
-| | CAN interface | USB-CAN / CAN-FD analyzer | ¥150 |
-| | Motor supply | 24V/10A switching PSU | ¥220 |
-| | Force-controlled gripper | Structure + screw/rail + CNC fingers | ¥900 |
-| | Gripper drive | Micro BLDC + FOC driver | ¥400 |
-| | Interchangeable tips | Silicone / TPU / rigid ×6 | ¥200 |
-| | Arm | LeRobot SO-101, single arm | ¥1,600 |
-| **Subtotal** | | | **¥4,120** |
-| **Measurement** | Oscilloscope | 100 MHz, 2-channel | ¥1,400 |
-| | Logic analyzer | Kingst LA1010 | ¥200 |
-| | Current probe | Wide-range Hall | ¥600 |
-| **Subtotal** | | | **¥2,200** |
-| **Bench & fixtures** | Frame | 4040 aluminium extrusion + brackets | ¥550 |
-| | Rails & screw | MGN12H ×2 + SFU1204 | ¥540 |
-| | Linear axis drive | 57 closed-loop stepper + driver | ¥420 |
-| | Position encoders | AS5047P ×2 | ¥180 |
-| | **6-axis F/T sensor** | Entry-level domestic (XJC / Kunwei / Blandot) | ¥2,200 |
-| | F/T acquisition | AD7606 8-channel simultaneous sampling | ¥260 |
-| | CNC machining | Aluminium mount plates / finger fixtures | ¥550 |
-| | Quick-change coupling | Arm-gripper quick changer | ¥300 |
-| | Camera mount | Gantry + gimbal + quick release | ¥350 |
-| | Calibration targets | Checkerboard / ArUco / sphere | ¥120 |
-| | Grasp object set | YCB simplified, 3D printed, 20 pcs | ¥300 |
-| | 3D printing | PLA+ / TPU, 2 kg each | ¥400 |
-| | Fingertip touch | FSR membrane ×10 | ¥200 |
-| **Subtotal** | | | **¥6,370** |
-| **Misc** | Cabling & connectors | Terminals / jumpers / fuses | ¥400 |
-| **Subtotal** | | | **¥400** |
-| **Total** | | | **¥19,620** |
+> One step lower on cash pressure: defer the Jetson to M3 (M0–M2 can run the reference model on a desktop GPU), and required outlay drops to **¥16,146** for the current phase.
+
+### 5.1 Required items overview
+
+| Group | Amount | Key items |
+|---|---:|---|
+| Compute | ¥5,406 | Kria KV260 (¥2,347), Jetson Orin Nano Super (¥2,709), storage/cooling |
+| Camera | ¥580 | Arducam IMX296 **global shutter** + M12 lens |
+| Motion & actuation | ¥1,118 | DM4310 (¥748), USB-CAN, 24V supply |
+| Gripper | ¥1,500 | Custom two-finger force-controlled structure + FOC driver + interchangeable tips |
+| Arm | ¥1,600 | LeRobot SO-101, single arm |
+| Instruments | ¥2,200 | 100 MHz scope, logic analyzer, Hall current probe |
+| Bench | ¥5,851 | Extrusion / rail & screw / encoders / **F/T sensor DR304-A (¥1,881)** / CNC / quick changer / calibration targets |
+| Touch | ¥200 | FSR membrane ×10 |
+| Misc | ¥400 | Cabling and connectors |
+| **Total** | **¥18,855** | |
 
 ### 5.2 What this budget actually buys
 
 | Capability | Provided by | Acceptance metric it serves |
 |---|---|---|
 | **System build-out** | KV260 + Orin + global-shutter camera + DM4310 + bench | The chain runs on real hardware, not in simulation |
-| **Technical verification** | **Scope + logic analyzer + current probe + 6-axis F/T + encoders** | E2E ≈ 1.1 ms, jitter < 5 µs, 1 kHz torque loop with zero drops — all **measured**, not inferred |
+| **Technical verification** | **Scope + logic analyzer + current probe + encoders + F/T sensor** | E2E ≈ 1.1 ms, jitter < 5 µs, 1 kHz torque loop with zero drops — all **measured**, not inferred |
 | **Continuous iteration** | Interchangeable tips + quick changer + calibration targets + object set + open-source IO board | Swapping friction models, grippers or tasks still leaves comparable baselines, so metrics never lose their meaning |
 
-**The scope and the bench are not optional.** Without a 100 MHz oscilloscope you cannot put "camera exposure trigger rising edge" and "motor phase current starts changing" on the same screen to measure that physical end-to-end latency — and it is the one number in this project that cannot be self-certified in software. Without the 6-axis F/T sensor and current probe, "response latency" can only be inferred indirectly from the drive's own readings, and the case weakens by a third. The bench is the same story: frame stiffness, rail backlash, camera-mount repeatability — if any of them is loose, it contaminates the latency measurement and invalidates every number above it.
+**The scope and the bench are not optional.** Without a 100 MHz oscilloscope you cannot put "camera exposure trigger rising edge" and "motor phase current starts changing" on the same screen to measure that physical end-to-end latency — and it is the one number in this project that cannot be self-certified in software. The bench is the same story: frame stiffness, rail backlash, camera-mount repeatability — if any of them is loose, it contaminates the latency measurement.
 
-Put another way, **a couple of thousand yuan out of the ¥19,620 exists purely to prove we are not lying.** Cut it, and whatever the remaining money builds can only be taken on our word.
+Put another way, **a couple of thousand yuan of the required list exists purely to prove we are not lying.** Cut it, and whatever the remaining money builds can only be taken on our word.
 
-### 5.3 Why a gripper and not a dexterous hand
+### 5.3 The F/T sensor cannot measure latency
+
+This deserves its own subsection because it is the easiest thing in the whole bill to misuse.
+
+The DAYSENSOR DR304-A is quoted at 20N-0.5N.m **¥1,881** and at 50N-2N.m / 200N-5N.m **¥5,890** each. This bill takes the 20N range, a ¥4,009 saving — a desktop gripper's grasp force is roughly 5–30 N, which the 20N range covers, with mechanical stops absorbing insertion and impact peaks.
+
+The more important point is the boundary of use: **if the sampling rate is below 1 kHz, its time resolution is coarser than 1 ms, while the target end-to-end latency is 1.1 ms. Measuring with a ruler coarser than the thing being measured yields no meaningful number.**
+
+The correct division of labour: latency and jitter come from the **100 MHz scope + Hall current probe + FPGA hardware timestamps**; the F/T sensor covers **steady-state contact force, grasp quality, and whether the torque loop converges**. An earlier revision of this document described the F/T bench as "turning response latency into a measurable mechanical metric" — that sentence was wrong, and this is the correction.
+
+### 5.4 Why a gripper and not a dexterous hand
 
 Sixteen servos hanging off one half-duplex bus take 2–3 ms to read back in full, and that number varies with load — every microsecond you save in the FPGA gets handed back on the bus, and jitter degrades from "a few clock cycles" to "several milliseconds, non-constant." A gripper has 1–2 DOF, its current loop supports direct impedance control, and force plus position both timestamp cleanly. The dexterous hand is deferred past M5.
 
-### 5.4 Iteration path
+### 5.5 Iteration path
 
-This hardware is not a one-off purchase; it unlocks step by step along the milestones. M0–M2 needs only compute/sensing, the bench and the instruments to bring up the accelerator and the single-axis loop. M3 adds the force-controlled gripper. M4 adds the SO-101 for real grasping tasks. EtherCAT master, a second camera and the dexterous hand come after M5. Every device added at a stage maps to one explicit acceptance metric, and no stage is entered until the previous metric is met — so even if work stops midway, every yuan spent has a traceable output attached to it.
+Hardware unlocks along the milestones rather than in one purchase. M0–M2 needs only the compute platform, camera, motion/actuation, instruments and bench to bring up the accelerator and the single-axis loop. M3 adds the Jetson and the action head. M4 adds the gripper, the SO-101 and the F/T sensor for real grasping. EtherCAT master, a second arm and the tactile array come after M5. Every device added at a stage maps to an explicit acceptance metric, and no stage is entered until the previous metric is met — so even if work stops midway, every yuan spent has a traceable output attached to it.
 
 ## 6 Accelerator implementation path
 
@@ -252,22 +247,37 @@ Why B: hls4ml supports low-bit QKeras/QONNX quantization, streaming dataflow yie
 
 ## 8 Repository layout
 
+A complete project, from hardware design through to measurement and acceptance. Every directory exists and carries its own README; code lands milestone by milestone.
+
 ```
 YuanEdge/
-├─ hw/io-board/          Open hardware: camera trigger, CAN-FD, encoder, DAC, PTP
+├─ hw/
+│  └─ io-board/          Deterministic IO board (CERN-OHL-S-2.0): camera trigger, CAN-FD, encoder, DAC, PTP
 ├─ fpga/
-│  ├─ hls/               Accelerator IPs (hls4ml output + hand-written heads)
-│  ├─ rtl/               Top level, timestamp unit, trigger fanout, bus master
-│  ├─ constr/            Timing constraints (false paths, CDC)
-│  └─ bd/                Vivado block design + one-shot Tcl rebuild
-├─ models/               Reference models, QAT scripts, quantization configs
+│  ├─ hls/               Streaming accelerators: hls4ml output + hand-written heads, with latency/II/resource reports
+│  ├─ rtl/               Control loop and top level: timestamp unit, trigger fanout, bus master, CDC
+│  ├─ constr/            Timing constraints: clocks, false paths, pins, CDC checks
+│  └─ bd/                Vivado block design + one-shot Tcl rebuild (no manual GUI edits)
+├─ models/
+│  ├─ reference/         PyTorch fp32 golden model (L1 baseline)
+│  ├─ quant/             Brevitas quantization-aware training (L2)
+│  └─ export/            ONNX export + hls4ml config
 ├─ sw/
-│  ├─ pynq/              Board drivers, DMA, register maps
-│  ├─ runtime/           Deterministic C++ runtime (PREEMPT_RT, core pinning)
-│  └─ ros2/              ROS 2 nodes, static DDS discovery
-├─ bench/                Latency, jitter, power, success-rate, bit-exact parity
-└─ docs/                 Metric cards, reproduction guide, error budget, logo
+│  ├─ pynq/              Board drivers, DMA, register maps (config and observation only — never the real-time path)
+│  ├─ runtime/           Deterministic C++ runtime: time-triggered scheduling, PREEMPT_RT, core pinning
+│  └─ ros2/              ROS 2 nodes + static DDS discovery (orchestration and observation, not real-time)
+├─ bench/
+│  ├─ latency/           Latency statistics, cross-checked against both scope and FPGA timestamps
+│  ├─ parity/            Five-level bit-exact comparison, enforced in CI
+│  ├─ jitter/            Jitter histograms and attribution
+│  ├─ power/             Power and energy efficiency
+│  └─ report/            Generated metric cards
+└─ docs/
+   ├─ BOM.md             Full hardware bill (required / optional)
+   └─ logo/              Brand assets
 ```
+
+Division of labour: **hardware design and software stack each take half, and measurement stands as a layer of its own.** `bench/` is not an accessory — it is the skeleton of the project. You earn the right to talk about determinism only after you can measure it.
 
 ## 9 Getting started
 
