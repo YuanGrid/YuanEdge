@@ -1,2 +1,223 @@
-# YuanEdge
-Deterministic embodied AI on a GPU+CPU+FPGA stack: an open-source FPGA inference and control path that closes the perception-to-actuation loop with fixed-cycle latency, bit-exact neural network verification, and measured microsecond-level jitter.
+# YuanEdge · 元边
+
+**中** | [English](README_en.md)
+
+> Deterministic embodied AI on a GPU+CPU+FPGA stack: an open-source FPGA inference and control path that closes the perception-to-actuation loop with fixed-cycle latency, bit-exact neural network verification, and measured microsecond-level jitter.
+
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Status](https://img.shields.io/badge/status-v0.1%20design-orange.svg)](#项目状态)
+[![Platform](https://img.shields.io/badge/platform-Kria%20KV260%20(ZU5EV)-green.svg)](#硬件参考配置)
+
+---
+
+## 项目状态
+
+**v0.1 · 设计阶段。** 架构与硬件选型已定稿，仓库骨架尚未落地代码。
+
+本 README 描述的是**已确定的设计目标与验收指标**，不是已完成的功能。每条指标后面都写明了测量方法——如果你发现某条不可能达成，欢迎开 issue 打脸，那正是我们想要的讨论。
+
+现有具身智能栈的瓶颈从来不是「模型不够大」，而是**你没法说清楚从光子到力矩到底花了多久、抖了多少**。YuanEdge 想解决的就是这件事。
+
+---
+
+## 为什么不是「把大模型整个搬上 FPGA」
+
+先算一笔账。ZU5EV 有 1248 个 DSP48E2，跑 300 MHz，INT8 理论峰值约 **1.5 TOPS**，实际能跑到 0.5–0.8 TOPS 就算优秀。
+而 Jetson Orin Nano Super 是 **67 TOPS**。
+
+也就是说，FPGA 的算力只有边端 GPU 的 1/50 到 1/100。走「全模型上 FPGA」这条路，性能一定输，延迟大概率也输——只会得出「FPGA 不行」的结论。
+
+FPGA 真正拿不走的东西是这些：
+
+| 维度 | GPU + Linux | FPGA（PL 数据流） |
+|---|---|---|
+| 单次推理延迟 | 均值可优化，尾部很差 | **编译期常量，逐周期可算** |
+| 延迟抖动 | 毫秒级（调度 / 缓存 / DDR 争用） | **< 1 个时钟周期（3.3 ns @ 300 MHz）** |
+| 丢帧 / 超时 | 真实存在，靠软件兜底 | 结构上不可能发生 |
+| 时间戳精度 | 微秒级（软件） | **纳秒级（硬件）** |
+| 功耗 | 7–25 W | 2–6 W（PL + 小系统） |
+| 可验证性 | 黑盒 | 每层中间张量都能导出比对 |
+
+所以 YuanEdge 的定位是：**把 FPGA 放在必须确定性的那一段，把 GPU 放在必须聪明的那一段。**
+
+---
+
+## 架构：分层确定性
+
+```
+ [ L3 · GPU ]  Jetson Orin Nano Super  ·  5-10 Hz, async
+      SmolVLA / ACT / pi0  ->  action chunk + latent
+              |  shared memory, double-buffered
+ [ L2 · CPU ]  Zynq PS  ·  ROS 2, recording, supervision
+              |  AXI-Lite registers + AXI-Stream FIFOs
+ [ L1 · FPGA ]  deterministic domain  ·  1 kHz hard real-time
+      camera --MIPI--> ISP --> action head --> interp --> bus master
+         ^          fixed     int8 / int4      1 kHz     CAN-FD
+         +-------- encoder / force feedback <-----------+
+```
+
+三层职责：
+
+- **L3 · GPU** — 语义理解与规划。跑 VLA 主干或 ACT，5–10 Hz 异步出 `action chunk`。允许慢，允许抖。
+- **L2 · CPU** — ROS 2 编排、数据录制、健康监控、上限保护。不进实时控制环。
+- **L1 · FPGA** — 从相机到力矩的确定性链路。1 kHz 硬实时，延迟是编译期常量。
+
+### 四条硬性设计约束
+
+「确定性」不是靠调参调出来的，是靠这四条约束保证的：
+
+1. **权重与中间激活全部驻留片上**（BRAM / URAM），推理过程零 DDR 往返。
+2. **全流式**（`AXI-Stream` + `#pragma HLS DATAFLOW`），不做逐层寄存器驱动。
+3. **迭代步数固定**——扩散 / 流匹配的 ODE 步数写死，不做早停。这样延迟才是常量。
+4. **实时域不经过 Linux。** PS 上的 Linux 只负责配置和记录；进入运行态后，控制环由 PL 硬件状态机驱动。
+
+---
+
+## 延迟预算
+
+目标值，60 fps 相机 / 640×480 ROI：
+
+| 阶段 | 承载 | 目标延迟 | 抖动 |
+|---|---|---|---|
+| 曝光 + 读出 | 相机（全局快门） | 3–8 ms（可调，物理下限） | < 0.1 ms |
+| MIPI CSI-2 RX + ISP | PL | 0.30 ms（固定行延迟） | 0 |
+| 预处理 + 量化打包 | PL | 0.05 ms | 0 |
+| Patch embedding / stem | PL | 0.20 ms | 0 |
+| 动作头（4 步流匹配, int8） | PL | 0.30 ms | 0 |
+| 动作插值 + 总线帧发送 | PL | 0.10 ms | < 1 µs |
+| 驱动器电流环响应 | 电调 | 0.1–1 ms | — |
+| **曝光结束 → 力矩生效** | | **≈ 1.1 ms** | **< 5 µs** |
+
+对比基线：Jetson 上 ROS 2 + ACT 端到端，实测通常在 40–120 ms，p99.9 尾部会到 200 ms 以上。
+
+> 相机曝光时间是物理下限，无法消除。YuanEdge 的「确定性」指的是**从曝光结束到力矩更新**这一段。文档里始终区分「曝光延迟」和「计算延迟」，不混为一谈。
+
+---
+
+## 验证方法：五级比特级一致
+
+「用 FPGA 验证神经网络」如果只是跑通，说服力很弱。YuanEdge 采用五级递进比对，全部纳入 CI：
+
+| 级别 | 参照物 | 判定标准 |
+|---|---|---|
+| L1 | PyTorch fp32 黄金模型 | 基准，固定随机种子 + 真实数据集切片 |
+| L2 | Brevitas 量化模型（CPU 模拟） | 余弦相似度 > 0.999，动作 L2 误差 < 1e-3 |
+| L3 | HLS C 仿真（`csim`） | 与 L2 **逐比特相同** |
+| L4 | RTL 协同仿真（`cosim`） | 与 L3 **逐比特相同** |
+| L5 | FPGA 硬件实测 | 与 L4 **逐比特相同**（同一批激励向量） |
+
+L3–L5 逐比特相同，是「我们确实验证了硬件实现」这句话唯一的硬证据。
+`bench/` 下同时维护误差预算表：量化误差、累加器截断误差、激活函数近似误差各贡献多少。
+
+---
+
+## 硬件参考配置
+
+推荐方案约 **¥19,600**（不含训练用台式机）。完整 39 条可选清单见 [BOM 预算表](docs/YuanEdge-BOM.xlsx)。
+
+| 类别 | 选型 | 价格 |
+|---|---|---|
+| FPGA | AMD Kria KV260 (ZU5EV, 4 GB DDR4) | ¥2,300 |
+| GPU | Jetson Orin Nano Super 8GB | ¥2,500 |
+| 相机 | Arducam IMX296 **全局快门** MIPI | ¥500 |
+| 基线相机 | OAK-D Lite（对照组） | ¥800 |
+| 执行器 | 达妙 DM4310 单轴验证 → 自研力控平行夹爪 | ¥650 → ¥1,500 |
+| 测试台 | 铝型材 + 导轨丝杠 + 编码器 + **六维力传感器** | ¥3,900 |
+| 仪器 | 100 MHz 示波器 + 逻辑分析仪 + 电流探头 | ¥2,200 |
+| 机械臂 | LeRobot SO-101 单臂 | ¥1,600 |
+
+**为什么是夹爪不是灵巧手。** 16 个舵机挂在一条半双工总线上，一次全读回要 2–3 ms，且这个数字随负载变化——你在 FPGA 里省下的微秒会在总线上一次性还回去，抖动从「几个时钟周期」退化成「几毫秒且不恒定」。夹爪只有 1–2 个自由度，电流环直驱可做阻抗控制，力和位置两路信号都容易打时间戳。灵巧手后置到 M5 之后。
+
+---
+
+## 路线图
+
+| 里程碑 | 周期 | 交付物 | 验收标准 |
+|---|---|---|---|
+| **M0** 基线与测量 | 1–3 周 | 环境、bench 框架、GPU 端 ACT 基线 | 拿到 p50 / p99 / p99.9 延迟分布 |
+| **M1** 相机直连 | 4–8 周 | MIPI CSI-2 RX + ISP 全流式 IP | 曝光→片上张量延迟为常量，抖动 < 1 µs |
+| **M2** 第一个确定性闭环 | 9–16 周 | 视觉伺服 CNN 全流式 + 1 kHz 力矩环 | 笔尖画圆 10 分钟无丢帧；E2E < 2 ms |
+| **M3** 动作头 | 17–26 周 | ACT CVAE decoder 或 4 步流匹配 int8 | 余弦相似度 > 0.999；延迟 < 0.5 ms |
+| **M4** 真实任务 | 27–36 周 | SO-101 + 力控夹爪，桌面抓取 | 10 任务 × 20 次；成功率 ≥ GPU 基线 95% |
+| **M5** 硬实时总线 | 37 周+ | EtherCAT 主站 / 硬件时间戳 / 多机同步 | 1 kHz 丢帧率 0；多轴同步误差 < 1 µs |
+
+---
+
+## 加速器实现路线
+
+三档递进，权重 **1 : 7 : 2**：
+
+| 档位 | 工具链 | 延迟确定性 | 定位 |
+|---|---|---|---|
+| A | PYNQ + Vitis AI DPU | ★☆☆ | 两周跑通，**只为建立基线**，不追求性能 |
+| **B** | **Vitis HLS + hls4ml + Brevitas** | **★★★★★** | **主力。**全流式数据流，编译期常量延迟 |
+| C | 手写 RTL + EtherCAT 主站 | ★★★★★ | 只做控制环，NN 不重写 RTL |
+
+选 B 的理由：hls4ml 支持 QKeras/QONNX 低比特量化，全流式架构天然给出常量延迟，Vitis HLS 报告的 `latency` 可直接换算成硬件毫秒数——这是能写进文档的硬指标，也避开了 Vitis AI 编译器的黑盒感与版本地狱。
+
+**适合上 FPGA 的网络形态**（按可完全展开程度排序）：
+
+1. 视觉伺服小 CNN（64×64×3 → 6 维速度指令），参数 < 100 K
+2. ACT 的 CVAE decoder（latent 32 → 7 DoF × 20 步），纯 MLP
+3. 固定步数的流匹配 / 扩散（4–10 步小 MLP），步数写死 → 延迟恒定
+4. ❌ ViT 主干 ❌ 视觉语言模型 ❌ 大词表 embedding
+
+---
+
+## 仓库结构
+
+```
+YuanEdge/
+├─ hw/io-board/          Open hardware: camera trigger, CAN-FD, encoder, DAC, PTP
+├─ fpga/
+│  ├─ hls/               Accelerator IPs (hls4ml output + hand-written heads)
+│  ├─ rtl/               Top level, timestamp unit, trigger fanout, bus master
+│  ├─ constr/            Timing constraints (false paths, CDC)
+│  └─ bd/                Vivado block design + one-shot Tcl rebuild
+├─ models/               Reference models, QAT scripts, quantization configs
+├─ sw/
+│  ├─ pynq/              Board drivers, DMA, register maps
+│  ├─ runtime/           Deterministic C++ runtime (PREEMPT_RT, core pinning)
+│  └─ ros2/              ROS 2 nodes, static DDS discovery
+├─ bench/                Latency, jitter, power, success-rate, bit-exact parity
+└─ docs/                 Metric cards, reproduction guide, error budget
+```
+
+---
+
+## 快速开始
+
+⚠️ **当前没有任何可运行的代码。** 下面是目标工作流，会在 M1 之后逐步可用。
+
+```bash
+git clone https://github.com/YuanGrid/YuanEdge.git
+cd YuanEdge
+```
+
+计划中的依赖：Python 3.10 · PyTorch · Brevitas · ONNX · hls4ml · Vitis HLS / Vivado 2023.2+ · PYNQ 3.x · ROS 2 Humble/Jazzy · LeRobot
+
+> 工具链版本将**锁定 2023.2** 并用 Docker 封装——Vitis/Vivado 的版本地狱是这类项目最常见的死法。
+
+---
+
+## 参与
+
+项目处于早期，现在加入正是最好的时候。欢迎：
+
+- 在 [Issues](https://github.com/YuanGrid/YuanEdge/issues) 里挑战上面的任何一条指标
+- 有 Kria / hls4ml / Vitis HLS 经验的话，直接认领 M1 的 MIPI bring-up
+- 如果你在别的平台上做过确定性推理，把测量方法带过来
+
+---
+
+## 许可
+
+[Apache-2.0](LICENSE)。硬件设计文件将另以 CERN-OHL-S-2.0 发布。
+
+## 参考
+
+- [hls4ml](https://github.com/fastmachinelearning/hls4ml) — PyTorch/ONNX 到 FPGA 的全流式编译
+- [Brevitas](https://github.com/Xilinx/brevitas) — 量化感知训练
+- [LeRobot](https://github.com/huggingface/lerobot) — 数据采集 / 训练 / 部署全栈
+- [Kria KV260](https://www.amd.com/en/products/system-on-modules/kria/k26/kv260-vision-starter-kit.html) — 参考硬件平台
+- LEAP Hand · DexHand · ACT · Diffusion Policy · SmolVLA — 上游模型与执行器开源项目
