@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------- Vivado / Vitis 生成物
+# 工程一律用 Tcl 重建（见 fpga/bd/README.md），工具生成的输出不入库。
+.Xil/
+*.jou
+vivado*.log
+vivado*.str
+vitis_hls.log
+*.cache/
+*.runs/
+*.hw/
+*.gen/
+*.sim/
+*.ip_user_files/
+*.ipdefs/
+.ipcache/
+*.bit
+*.xsa
+*.ltx
+
+# ---------------------------------------------------------------- 仿真产物
+*.vcd
+*.fst
+*.wdb
+results.xml
+sim_build/
+
+# ---------------------------------------------------------------- Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ---------------------------------------------------------------- 临时 / 备份
+*.orig
+*.rej
+*.swp
+*~
+.DS_Store
+
+# ---------------------------------------------------------------- 本地资料、测试与开发辅助脚本
+# 本地构建、固件镜像、测试台与辅助脚本不入库。
+/test/
+/tool/
+/firmware/
+/build/
+private/
+AGENTS.md
