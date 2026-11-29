@@ -180,13 +180,13 @@ The two differ only in the expansion items. **The required package already cover
 | Gripper | Two-finger force-controlled structure, FOC driver, 6 interchangeable tips |
 | Arm | LeRobot SO-101, single arm |
 | Instruments | 100 MHz oscilloscope, Kingst LA1010, Hall current probe |
-| Bench | Extrusion frame, rail and screw, closed-loop stepper, magnetic encoders, **F/T sensor DR304-A**, AD7606, CNC parts, quick changer, camera gantry, calibration targets, object set, 3D printing |
+| Bench | Extrusion frame, rail and screw, closed-loop stepper, magnetic encoders, **F/T sensor DR304-A**, AD7606, CNC parts, quick changer, camera gantry, calibration targets, real-object grasp set |
 | Touch | FSR membrane ×10 |
 | Misc | Cabling and connectors |
 
 ### 5.2 YuanEdge-HWPKG-RO · required + optional package
 
-Everything in the required package, plus six expansion items:
+Everything in the required package, plus seven expansion items:
 
 | Expansion item | Group | What it solves |
 |---|---|---|
@@ -196,6 +196,7 @@ Everything in the required package, plus six expansion items:
 | Capacitive tactile array | Touch | FSR gives single-point pressure only; an array is needed for contact location and slip detection |
 | Second arm (SO-101) | Arm | Dual-arm coordination, ALOHA-style imitation learning |
 | Second-gen deterministic IO board | Misc | Pulls camera trigger, CAN-FD, encoder, DAC and PTP onto one custom board |
+| 3D printer and filament | Tools | Fingertips, mounts and fixtures change often; printing in-house turns each revision around the same day |
 
 ### 5.3 Three capabilities the hardware supports
 
