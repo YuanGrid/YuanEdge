@@ -57,12 +57,13 @@ This is deliberately not "the whole model on an FPGA." The compute arithmetic se
   - [3.2 Four hard constraints](#32-four-hard-constraints)
   - [3.3 Latency budget](#33-latency-budget)
 - [4 Verification](#4-verification-five-level-bit-exact-parity)
-- [5 Hardware bill](#5-hardware-bill)
-  - [5.1 Required items overview](#51-required-items-overview)
-  - [5.2 What this budget actually buys](#52-what-this-budget-actually-buys)
-  - [5.3 The F/T sensor cannot measure latency](#53-the-ft-sensor-cannot-measure-latency)
-  - [5.4 Why a gripper and not a dexterous hand](#54-why-a-gripper-and-not-a-dexterous-hand)
-  - [5.5 Iteration path](#55-iteration-path)
+- [5 Hardware packages](#5-hardware-packages)
+  - [5.1 YuanEdge-HWPKG-R · required package](#51-yuanedge-hwpkg-r--required-package)
+  - [5.2 YuanEdge-HWPKG-RO · required + optional package](#52-yuanedge-hwpkg-ro--required--optional-package)
+  - [5.3 Three capabilities the hardware supports](#53-three-capabilities-the-hardware-supports)
+  - [5.4 The F/T sensor cannot measure latency](#54-the-ft-sensor-cannot-measure-latency)
+  - [5.5 Why a gripper and not a dexterous hand](#55-why-a-gripper-and-not-a-dexterous-hand)
+  - [5.6 Iteration path](#56-iteration-path)
 - [6 Accelerator implementation path](#6-accelerator-implementation-path)
 - [7 Roadmap](#7-roadmap)
 - [8 Repository layout](#8-repository-layout)
@@ -158,34 +159,45 @@ Baseline for comparison: ROS 2 + ACT end-to-end on Jetson typically measures 40�
 L3–L5 being bit-identical is the only hard evidence behind the sentence "we actually verified the hardware implementation."
 `bench/` also maintains an error budget: how much of the total error comes from quantization, accumulator truncation, and activation approximation respectively.
 
-## 5 Hardware bill
+## 5 Hardware packages
 
-The full list lives in **[docs/BOM.md](docs/BOM.md)** (Chinese), split into **required** and **optional**, with model, unit price and milestone for every line.
+To make learning and experimentation easier, [YuanGrid](http://www.yuangrid.com) provides two curated hardware packages. The full itemised list is in **[docs/HARDWARE.md](docs/HARDWARE.md)** (Chinese).
 
-| Group | Items | Amount | Note |
-|---|---:|---:|---|
-| **Required** | 30 | **¥18,855** | Miss any one item and either the chain will not run, or it runs but yields no number an outsider can check |
-| **Optional** | 6 | **¥5,600** | Drop all of them and the main path still holds |
-| **Total** | 36 | **¥24,455** | |
+| Package | Contents | Intended use |
+|---|---|---|
+| **YuanEdge-HWPKG-R** | Required set | The main path for system build-out and technical verification |
+| **YuanEdge-HWPKG-RO** | Required + optional set | Adds expansion capability for dual-arm, touch and CI regression |
 
-> One step lower on cash pressure: defer the Jetson to M3 (M0–M2 can run the reference model on a desktop GPU), and required outlay drops to **¥16,146** for the current phase.
+The two differ only in the expansion items. **The required package already covers every M0–M4 acceptance metric**; the optional package targets capability beyond M5 and experiments that need a parallel baseline for comparison.
 
-### 5.1 Required items overview
+### 5.1 YuanEdge-HWPKG-R · required package
 
-| Group | Amount | Key items |
-|---|---:|---|
-| Compute | ¥5,406 | Kria KV260 (¥2,347), Jetson Orin Nano Super (¥2,709), storage/cooling |
-| Camera | ¥580 | Arducam IMX296 **global shutter** + M12 lens |
-| Motion & actuation | ¥1,118 | DM4310 (¥748), USB-CAN, 24V supply |
-| Gripper | ¥1,500 | Custom two-finger force-controlled structure + FOC driver + interchangeable tips |
-| Arm | ¥1,600 | LeRobot SO-101, single arm |
-| Instruments | ¥2,200 | 100 MHz scope, logic analyzer, Hall current probe |
-| Bench | ¥5,851 | Extrusion / rail & screw / encoders / **F/T sensor DR304-A (¥1,881)** / CNC / quick changer / calibration targets |
-| Touch | ¥200 | FSR membrane ×10 |
-| Misc | ¥400 | Cabling and connectors |
-| **Total** | **¥18,855** | |
+| Group | Key items |
+|---|---|
+| Compute | Kria KV260 (ZU5EV), Jetson Orin Nano Super 8GB, storage and cooling |
+| Camera | Arducam IMX296 **global shutter** 1456×1088 + M12 lens |
+| Motion & actuation | DM4310 (MIT mode), USB-CAN analyzer, 24V supply |
+| Gripper | Two-finger force-controlled structure, FOC driver, 6 interchangeable tips |
+| Arm | LeRobot SO-101, single arm |
+| Instruments | 100 MHz oscilloscope, Kingst LA1010, Hall current probe |
+| Bench | Extrusion frame, rail and screw, closed-loop stepper, magnetic encoders, **F/T sensor DR304-A**, AD7606, CNC parts, quick changer, camera gantry, calibration targets, object set, 3D printing |
+| Touch | FSR membrane ×10 |
+| Misc | Cabling and connectors |
 
-### 5.2 What this budget actually buys
+### 5.2 YuanEdge-HWPKG-RO · required + optional package
+
+Everything in the required package, plus six expansion items:
+
+| Expansion item | Group | What it solves |
+|---|---|---|
+| PYNQ-Z2 | Compute | Low-cost hardware regression — CI needs a board you can reflash repeatedly without worry |
+| OAK-D Lite | Camera | **The baseline control group.** Without it you cannot show what determinism actually wins |
+| Second camera (IMX296) | Camera | Wrist view or stereo; a single top-down view becomes the bottleneck after M3 |
+| Capacitive tactile array | Touch | FSR gives single-point pressure only; an array is needed for contact location and slip detection |
+| Second arm (SO-101) | Arm | Dual-arm coordination, ALOHA-style imitation learning |
+| Second-gen deterministic IO board | Misc | Pulls camera trigger, CAN-FD, encoder, DAC and PTP onto one custom board |
+
+### 5.3 Three capabilities the hardware supports
 
 | Capability | Provided by | Acceptance metric it serves |
 |---|---|---|
@@ -195,25 +207,23 @@ The full list lives in **[docs/BOM.md](docs/BOM.md)** (Chinese), split into **re
 
 **The scope and the bench are not optional.** Without a 100 MHz oscilloscope you cannot put "camera exposure trigger rising edge" and "motor phase current starts changing" on the same screen to measure that physical end-to-end latency — and it is the one number in this project that cannot be self-certified in software. The bench is the same story: frame stiffness, rail backlash, camera-mount repeatability — if any of them is loose, it contaminates the latency measurement.
 
-Put another way, **a couple of thousand yuan of the required list exists purely to prove we are not lying.** Cut it, and whatever the remaining money builds can only be taken on our word.
+### 5.4 The F/T sensor cannot measure latency
 
-### 5.3 The F/T sensor cannot measure latency
+This deserves its own subsection because it is the easiest thing to misuse.
 
-This deserves its own subsection because it is the easiest thing in the whole bill to misuse.
-
-The DAYSENSOR DR304-A is quoted at 20N-0.5N.m **¥1,881** and at 50N-2N.m / 200N-5N.m **¥5,890** each. This bill takes the 20N range, a ¥4,009 saving — a desktop gripper's grasp force is roughly 5–30 N, which the 20N range covers, with mechanical stops absorbing insertion and impact peaks.
+The package uses the DAYSENSOR DR304-A in its 20N-0.5N.m range — a desktop gripper's grasp force is roughly 5–30 N, which that range covers, with mechanical stops absorbing insertion and impact peaks.
 
 The more important point is the boundary of use: **if the sampling rate is below 1 kHz, its time resolution is coarser than 1 ms, while the target end-to-end latency is 1.1 ms. Measuring with a ruler coarser than the thing being measured yields no meaningful number.**
 
 The correct division of labour: latency and jitter come from the **100 MHz scope + Hall current probe + FPGA hardware timestamps**; the F/T sensor covers **steady-state contact force, grasp quality, and whether the torque loop converges**. An earlier revision of this document described the F/T bench as "turning response latency into a measurable mechanical metric" — that sentence was wrong, and this is the correction.
 
-### 5.4 Why a gripper and not a dexterous hand
+### 5.5 Why a gripper and not a dexterous hand
 
 Sixteen servos hanging off one half-duplex bus take 2–3 ms to read back in full, and that number varies with load — every microsecond you save in the FPGA gets handed back on the bus, and jitter degrades from "a few clock cycles" to "several milliseconds, non-constant." A gripper has 1–2 DOF, its current loop supports direct impedance control, and force plus position both timestamp cleanly. The dexterous hand is deferred past M5.
 
-### 5.5 Iteration path
+### 5.6 Iteration path
 
-Hardware unlocks along the milestones rather than in one purchase. M0–M2 needs only the compute platform, camera, motion/actuation, instruments and bench to bring up the accelerator and the single-axis loop. M3 adds the Jetson and the action head. M4 adds the gripper, the SO-101 and the F/T sensor for real grasping. EtherCAT master, a second arm and the tactile array come after M5. Every device added at a stage maps to an explicit acceptance metric, and no stage is entered until the previous metric is met — so even if work stops midway, every yuan spent has a traceable output attached to it.
+Hardware unlocks along the milestones: M0–M2 needs only compute, camera, motion/actuation, instruments and the bench to bring up the accelerator and the single-axis loop; M3 adds the action head; M4 adds the gripper, the SO-101 and the F/T sensor for real grasping; EtherCAT master, a second arm and the tactile array come after M5. Every device added at a stage maps to an explicit acceptance metric, and no stage is entered until the previous metric is met.
 
 ## 6 Accelerator implementation path
 
@@ -273,7 +283,7 @@ YuanEdge/
 │  ├─ power/             Power and energy efficiency
 │  └─ report/            Generated metric cards
 └─ docs/
-   ├─ BOM.md             Full hardware bill (required / optional)
+   ├─ HARDWARE.md        Hardware packages (HWPKG-R / HWPKG-RO)
    └─ logo/              Brand assets
 ```
 
